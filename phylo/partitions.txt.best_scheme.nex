@@ -1,0 +1,14 @@
+#nexus
+begin sets;
+  charset COI = 1-668;
+  charset NDI = 669-1585;
+  charset CytB = 1586-1991;
+  charset 16S = 1992-2472;
+  charset ITSI = 2473-3034;
+  charpartition mymodels =
+    HKY+F+I: COI,
+    TPM2u+F+G4: NDI,
+    HKY+F: CytB,
+    TN+F+G4: 16S,
+    JC+G4: ITSI;
+end;

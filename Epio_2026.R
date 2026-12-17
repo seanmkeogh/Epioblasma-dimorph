@@ -3,7 +3,7 @@
 ##
 pacman::p_load(ggcube,MASS,readxl,phangorn,fpc,ggnewscale,Morpho,ggtree,ape,
                patchwork,gridExtra,stringr,geomorph,scales,viridis,phylosignal,
-               phylobase,mclust,factoextra,cluster,pvclust,tidyr,dplyr,gridExtra)
+               phylobase,mclust,factoextra,cluster,pvclust,tidyr,gridExtra,dplyr)
 
 
 ################################################################################
@@ -41,9 +41,9 @@ lot <- rep(raw$ID, times=33)
 raw_check <- cbind.data.frame(lot,x,y)
 
 #LMs are have been transformed by GPA
-ggplot(raw_check,aes(x=x,y=y,color=as.factor(lot)))+
-  geom_point()+
-  theme(legend.position = 'off')
+# ggplot(raw_check,aes(x=x,y=y,color=as.factor(lot)))+
+#   geom_point()+
+#   theme(legend.position = 'off')
 
 # Correct species names in raw file
 raw$Species <- gsub("ahlstedi"  , "ahlstedti" , raw$Species , fixed = TRUE)
@@ -55,8 +55,8 @@ stream_df <- stream_df %>% filter(!QEMA == '?')
 stream_df$ln_flow <- log(as.numeric(stream_df$QEMA)*0.0283168)
 # stream_df <- stream_df |> filter(!is.na(QEMA)) |> mutate(QEMA_ms = as.numeric(QEMA)*0.0283168)
 # range(stream_df$QEMA_ms)
-quantile(stream_df$QEMA_ms, prob=c(0.25, 0.5, 0.75))
-IQR(stream_df$QEMA_ms,na.rm = TRUE)
+# quantile(stream_df$QEMA_ms, prob=c(0.25, 0.5, 0.75))
+# IQR(stream_df$QEMA_ms,na.rm = TRUE)
 # median(stream_df$QEMA_ms)
 stream_df <- stream_df %>% dplyr::select(`Lot Unlettter`,ln_flow)
 stream_df <- stream_df %>% dplyr::distinct(`Lot Unlettter`,ln_flow, .keep_all = TRUE)
@@ -65,16 +65,32 @@ stream_df <- stream_df %>% rename(Lot_no = `Lot Unlettter`)
 raw <- raw %>% rename(Lot_no = `Lot Number`)
 raw <- raw %>% left_join(as.data.frame(stream_df), by = 'Lot_no')
 
+# load phylogeny
+tree <- read.tree('data/phylo/8Dec26_reduced/tree.new')
+#plot(tree)
+tip<-c("'Amblema.plicata'","'Obovaria.subrotunda'")
+epi.tree<-ape::drop.tip(tree,tip)
+# plot(epi.tree)
+# is.rooted(epi.tree)
+# is.binary(epi.tree)
+# any(epi.tree$edge.length <= 0)
+# is.null(epi.tree$edge.length)
+
+
 ## Collate each dataset
 # all specimens with environmental data
 raw_env <- raw %>% filter(!is.na(ln_flow))
 # all specimens with size data (all rows also have ln Flow data)
 raw_sz <- raw %>% filter(!is.na(area_mm2),Species %in% c('ahlstedti','brevidens','flexuosa'))
 # remove species that do not have at least 5 specimens for each sex
-species_list <- raw |> group_by(Species,Sex) |> count() |> 
-          filter(n <= 5) |> ungroup() |> select(Species)
-raw_all_lowsamps <- raw |> filter(!Species %in% species_list$Species)
+species_list <- raw %>% group_by(Species,Sex) %>% dplyr::count() %>%
+  filter(n <= 5) %>% ungroup() %>% dplyr::select(Species)
 
+
+raw_all_lowsamps <- raw |> filter(!Species %in% species_list$Species)
+# all specimens represented in phylogeny
+phylo.spp<-c('rangiana','walkeri','capsaeformis','triquetra','brevidens','obliquata')
+raw_phy <- raw %>% filter(Species %in% phylo.spp)
 
 
 # Organize landmarks
@@ -88,6 +104,7 @@ n_specimens_env <- nrow(raw_env) #1,168
 n_specimens_sz <- nrow(raw_sz)
 table(raw_sz$Species)
 n_specimens_all_lowsamps <- nrow(raw_all_lowsamps)
+n_specimens_phy <- nrow(raw_phy)
 
 # Extract landmark columns (X1-Y33)
 coord_cols <- grep("^X|^Y", colnames(raw))
@@ -98,6 +115,7 @@ rownames(coords_mat_all) <-paste0(raw$Species,'.',raw$Sex,'.',raw$ID)
 coords_mat_env <- as.matrix(raw_env[, coord_cols])
 coords_mat_sz <- as.matrix(raw_sz[, coord_cols])
 coords_mall_lowsamps <- as.matrix(raw_all_lowsamps[, coord_cols])
+coords_mall_phy <- as.matrix(raw_phy[, coord_cols])
 
 # Convert to 3D array: landmarks × dimensions × specimens
 coords_all <- array(NA, dim = c(n_landmarks, n_dim, n_specimens_all))
@@ -115,6 +133,10 @@ for(i in 1:n_specimens_sz){
 coords_all_lowsamps <- array(NA, dim = c(n_landmarks, n_dim, n_specimens_all_lowsamps))
 for(i in 1:n_specimens_all_lowsamps){
   coords_all_lowsamps[,,i] <- matrix(coords_mall_lowsamps[i,], ncol = n_dim, byrow = TRUE)
+}
+coords_all_phy <- array(NA, dim = c(n_landmarks, n_dim, n_specimens_phy))
+for(i in 1:n_specimens_phy){
+  coords_all_phy[,,i] <- matrix(coords_mall_phy[i,], ncol = n_dim, byrow = TRUE)
 }
 
 ## Create Geomorph dataframes for all subsets of all-specimens data
@@ -149,6 +171,20 @@ Epio.df_all_s <- geomorph.data.frame(
   species = raw_all_lowsamps$Species,
   subgenus = raw_all_lowsamps$Subgenus,
   sex = raw_all_lowsamps$Sex)
+
+# Geomorph data frame - PHYLO
+Epio.df_phy <- geomorph.data.frame(
+  coords = coords_all_phy,
+  species = raw_phy$Species,
+  subgenus = raw_phy$Subgenus,
+  sex = raw_phy$Sex)
+
+#needed for lm.rrpp.ws
+Epio.df_phy$Y <- coords_mall_phy
+dimnames(Epio.df_phy$Y)[[1]] <- Epio.df_phy$species
+epi.tree$tip.label %in% Epio.df_phy$species
+epi.cov <- vcv.phylo(epi.tree)
+
 
 ## Compute Mean Shape for each sex of each species from all-specimens df
 ### Compute mean shapes ###
@@ -226,75 +262,91 @@ table1 <- table1 %>% mutate(print_species = paste0('E. ',Species)) |>
 ################################################################################
 ################################################################################
 
-
 ################################################################################
-## --- AIM 1A: Morphological Disparity --- ##
+## --- AIM 1A: Analysis of variance --- ##
 ################################################################################
-
 
 ### Procrustes ANOVA / linear modeling ###
 # Does shell shape differ between species, sexes, and their interaction?
 
 # Size/Allometry
-# Fit_sz <- procD.lm(coords ~ species * sex * ln_size, data = Epio.df_sz, iter = 9999)
+# Fit_sz <- procD.lm(coords ~ species * sex * ln_size, data = Epio.df_sz, iter = 9999, SS.type ="II")
 # saveRDS(Fit_sz, file = 'data/raw/MANOVA/Fit_sz.Rdata')
 # Load MANOVA
 Fit_sz <- readRDS(file = 'data/raw/MANOVA/Fit_sz.Rdata')
 summary(Fit_sz)
-# Df      SS       MS     Rsq        F       Z Pr(>F)    
-# species               2 0.48854 0.244269 0.39727 116.2540 10.0135  1e-04 ***
-#   sex                   1 0.21294 0.212942 0.17316 101.3448  6.3728  1e-04 ***
-#   ln_size               1 0.04408 0.044081 0.03585  20.9793  5.7465  1e-04 ***
-#   species:sex           2 0.13018 0.065092 0.10586  30.9792  8.6278  1e-04 ***
-#   species:ln_size       2 0.01813 0.009065 0.01474   4.3141  4.3663  1e-04 ***
-#   sex:ln_size           1 0.00894 0.008945 0.00727   4.2570  3.1427  4e-04 ***
-#   species:sex:ln_size   2 0.03275 0.016373 0.02663   7.7925  5.9568  1e-04 ***
-#   Residuals           140 0.29416 0.002101 0.23921                            
+# Df      SS       MS      Rsq       F       Z Pr(>F)    
+# species               2 0.38676 0.193379 0.314506 92.0341 10.1806  1e-04 ***
+#   sex                   1 0.18181 0.181808 0.147844 86.5271  6.3165  1e-04 ***
+#   ln_size               1 0.04531 0.045309 0.036845 21.5637  6.0393  1e-04 ***
+#   species:sex           2 0.10005 0.050025 0.081360 23.8084  8.2441  1e-04 ***
+#   species:ln_size       2 0.01716 0.008579 0.013952  4.0829  4.1747  1e-04 ***
+#   sex:ln_size           1 0.00894 0.008945 0.007274  4.2570  3.1427  4e-04 ***
+#   species:sex:ln_size   2 0.03275 0.016373 0.026629  7.7925  5.9568  1e-04 ***
+#   Residuals           140 0.29416 0.002101 0.239210                           
 # Total               151 1.22973     
 
 
 # Stream size effects
-# Fit_env <- procD.lm(coords ~ species * sex + ln_flow, data = Epio.df_env, iter = 9999)
+# Fit_env <- procD.lm(coords ~ species * sex + ln_flow, data = Epio.df_env, iter = 9999, SS.type ="II")
 # saveRDS(Fit_env, file = 'data/raw/MANOVA/Fit_env.Rdata')
 # Load MANOVA
 Fit_env <- readRDS(file = 'data/raw/MANOVA/Fit_env.Rdata')
 summary(Fit_env)
 # Df     SS      MS     Rsq        F      Z Pr(>F)    
-# species       26 3.5680 0.13723 0.40098  44.2608 33.968 0.0001 ***
-#   sex            1 1.1378 1.13783 0.12787 366.9781 10.285 0.0001 ***
-#   ln_flow        1 0.0041 0.00408 0.00046   1.3145  0.773 0.2213    
+# species       26 3.4763 0.13370 0.39067  43.1226 34.655 0.0001 ***
+#   sex            1 1.1374 1.13737 0.12782 366.8299 10.279 0.0001 ***
+#   ln_flow        1 0.0045 0.00455 0.00051   1.4665  0.999 0.1628    
 # species:sex   26 0.7375 0.02836 0.08288   9.1483 22.011 0.0001 ***
 #   Residuals   1113 3.4509 0.00310 0.38781                           
-# Total       1167 8.8983 
+# Total       1167 8.8983
 
 
 # Sex * Species effects - ALL SPECIMENS
-# Fit_all <- procD.lm(coords ~ species * sex, data = Epio.df_all, iter = 9999)
+# Fit_all <- procD.lm(coords ~ species * sex, data = Epio.df_all, iter = 9999, SS.type ="II")
 # saveRDS(Fit_all, file = 'data/raw/MANOVA/Fit_all.Rdata')
 # Load MANOVA
 Fit_all <- readRDS(file = 'data/raw/MANOVA/Fit_all.Rdata')
 summary(Fit_all)
-# Df      SS      MS     Rsq        F      Z    Pr(>F)    
-# species       27  4.2311 0.15671 0.39845  48.6772 35.475 9.999e-05 ***
-#   sex            1  1.2529 1.25290 0.11799 389.1792  9.985 9.999e-05 ***
-#   species:sex   27  0.8662 0.03208 0.08157   9.9651 18.654 9.999e-05 ***
-#   Residuals   1326  4.2688 0.00322 0.40200                              
-# Total       1381 10.6190  
+# Df      SS      MS     Rsq       F      Z Pr(>F)    
+# species       27  4.2393 0.15701 0.40147  49.450 33.145  1e-04 ***
+#   sex            1  1.2525 1.25252 0.11862 394.475  9.956  1e-04 ***
+#   species:sex   27  0.8643 0.03201 0.08185  10.082 16.737  1e-04 ***
+#   Residuals   1322  4.1976 0.00318 0.39752                          
+# Total       1377 10.5593  
 
 
 # Sex * Species effects - SPP W/ LOW N OMITTED
-# Fit_all_s <- procD.lm(coords ~ species * sex, data = Epio.df_all_s, iter = 9999)
+# Fit_all_s <- procD.lm(coords ~ species * sex, data = Epio.df_all_s, iter = 9999, SS.type ="II")
 # saveRDS(Fit_all_s, file = 'data/raw/MANOVA/Fit_all_s.Rdata')
 # Load MANOVA
 Fit_all_s <- readRDS(file = 'data/raw/MANOVA/Fit_all_s.Rdata')
 summary(Fit_all_s)
 # Df      SS      MS     Rsq       F      Z Pr(>F)    
-# species       23  4.1577 0.18077 0.39961  56.823 32.103  1e-04 ***
+# species       23  4.1656 0.18111 0.40038  56.932 34.476  1e-04 ***
 #   sex            1  1.2301 1.23007 0.11823 386.660 10.392  1e-04 ***
 #   species:sex   23  0.8459 0.03678 0.08130  11.561 23.370  1e-04 ***
 #   Residuals   1311  4.1706 0.00318 0.40086                          
 # Total       1358 10.4043 
 
+
+# ACCOUNTING FOR SHARED ANCESTRY / PHYLO
+# Fit_phylo <- lm.rrpp.ws(Y ~ species * sex, data = Epio.df_phy,
+#                     subjects = "species", Cov = epi.cov, iter = 9999)
+# saveRDS(Fit_phylo, file = 'data/raw/MANOVA/Fit_phylo.Rdata')
+# Load model
+Fit_phylo <- readRDS(file = 'data/raw/MANOVA/Fit_phylo.Rdata')
+anova(Fit_phylo)
+# Df      SS     MS     Rsq        F       Z Pr(>F)    
+# species       5    0.97   0.19 0.00046   0.0624 -8.7712  1e+00    
+# sex           1  406.96 406.96 0.19384 131.0778 10.3959  1e-04 ***
+#   species:sex   5  204.69  40.94 0.09749  13.1854 10.2085  1e-04 ***
+#   Residuals   479 1487.17   3.10 0.70835                            
+# Total       490 2099.49 
+
+################################################################################
+## --- AIM 1B: Morphological Disparity --- ##
+################################################################################
 
 ####
 ### PCA on all specimens ###
@@ -408,7 +460,6 @@ grid <- expand.grid(x = seq(x.range[1], x.range[2], length.out = grid.n),
 pc.diag <- sqrt(diff(x.range)^2 + diff(y.range)^2)
 
 # radius size
-# was 0.05
 # 7 % of diagonal of morphospace
 radius <- pc.diag * 0.07
 
@@ -701,7 +752,6 @@ intra_disparity_sz_p <- ggplot(intra_disparity_sz, aes(x = disparity, y = specie
 
 
 
-
 # Morphological disparity - ACROSS SPP
 genus_disp <- morphol.disparity(coords ~ sex, groups = ~ sex, data = Epio.df.mean, partial = FALSE,
                                 iter = 9999)
@@ -714,7 +764,7 @@ genus_disp$PV.dist.Pval
 # M 0.0257 1.0000
 
 ################################################################################
-## --- AIM 1B: Magnitude & Direction of Sexual Dimorphism --- ##
+## --- AIM 1C: Magnitude & Direction of Sexual Dimorphism --- ##
 ################################################################################
 
 ## Procrustes distances - Magnitude of sexual dimorph / Hypothesis testing
@@ -743,6 +793,8 @@ pw_summ <- separate_wider_delim(pw_summ, cols = species.b, delim=".", names = c(
 
 ### Procrustes distances between sexes for each species
 procrust_d <- pw_summ %>% filter(species.a == species.b)
+# Holm adjustment for multiple comparisons
+procrust_d$pvalue <- p.adjust(procrust_d$pvalue, method = "holm")
 procrust_d <- procrust_d %>% mutate(proc_d_sig = if_else(pvalue > 0.05, "notsig", "sig"))
 # Add omitted species to get them to be "nonsig"
 omitted_spp <- table1 |> anti_join(procrust_d, by = c('Species' = 'species.a'))
@@ -929,13 +981,19 @@ pca_FM <- ggplot() +
 # ggsave('figures/sex_dimorph_PCA/pca_FM.png', pca_FM, width = 10, height = 7, dpi = 300, bg = "white")
 
 #######
-## Create custom TPS heatmaps of Jacobian determinants for extremes on PCA
+## Create TPS heatmaps of Jacobian determinants for extremes on PCA
 #######
 
 
 # Convert GDF to 2D to find species*sexes at min and max of PC1 & 2
 epio.df.mean_2d <- data.frame(two.d.array(Epio.df.mean$coords, sep = ".")) %>% 
   tibble::rownames_to_column("specimen") 
+
+
+###
+# Define Target and References for each TPS grid
+# Then Run through Steps 1-11
+###
 
 # PC1 min = 'propinqua.M'
 PC1_min <- rownames(subset(pc_scores, PC1 == min(PC1)))
@@ -960,8 +1018,10 @@ target <- matrix(unlist(epio.df.mean_2d %>%
                    filter(specimen == PC2_max) %>% 
                    dplyr::select(!specimen)), ncol = 2, byrow = TRUE)
 
+# All TPS grids are referenced to mean speciemn
 ref <- mshape(Epio.df.mean$coords)
 
+# step 1
 tps_fit <- function(ref, target){
   n <- nrow(ref)
   ## radial basis matrix
@@ -978,7 +1038,7 @@ tps_fit <- function(ref, target){
   coef <- solve(L,Y)
   list(ref=ref,coef=coef)}
 
-#step 2
+# step 2
 tps_predict <- function(model,newpts){
   newpts <- as.matrix(newpts)
   ref <- as.matrix(model$ref)
@@ -994,7 +1054,7 @@ tps_predict <- function(model,newpts){
   P <- cbind(1,newpts)
   cbind(U,P)%*%coef}
 
-#step 3
+# step 3
 pad <- 0.02
 x <- seq(min(ref[,1])-pad,
          max(ref[,1])+pad,
@@ -1004,7 +1064,7 @@ y <- seq(min(ref[,2])-pad,
          length=50) # this determines resolution of grid
 grid <- expand.grid(x=x,y=y)
 
-#step 4
+# step 4
 fit <- tps_fit(ref,target)
 warp <- tps_predict(fit,grid)
 
@@ -1013,20 +1073,20 @@ grid$dx <- warp[,1]-grid$x
 grid$dy <- warp[,2]-grid$y
 grid$disp <- sqrt(grid$dx^2+grid$dy^2)
 
-#step 7 - warped TPS grid
+# step 7 - warped TPS grid
 grid$wx <- warp[,1]
 grid$wy <- warp[,2]
 gridlines <- grid |>
   mutate(ix=rep(1:50,each=50),
          iy=rep(1:50,50))
 
-# target specimen landmarks
+# step 8 -target specimen landmarks
 target.df <- data.frame(
   x = target[,1],
   y = target[,2],
   landmark = 1:nrow(target))
 
-# links
+# step 9 - links
 links <- Epio.df.mean$links
 link.df <- data.frame(
   x    = target[links[,1],1],
@@ -1034,8 +1094,7 @@ link.df <- data.frame(
   xend = target[links[,2],1],
   yend = target[links[,2],2])
 
-
-# loop to build warped polygons
+# step 10 - loop to build warped polygons
 poly.list <- list()
 id <- 1
 
@@ -1073,20 +1132,17 @@ for(i in 1:(max(gridlines$ix)-1)){
 }
 poly.df <- bind_rows(poly.list)
 
-
+# step 11 - plot heatmap
 p_jac <- ggplot() +
-  ## Heat map
   # geom_polygon(data=poly.df, aes(x,y,
   #                  group=group, fill=disp),
   #              colour='gray40', linewidth = 0.4, alpha = 0.5) +
   geom_polygon(data=poly.df, aes(x,y,
                                  group=group, fill=jac),
                colour='gray30', linewidth = 0.4, alpha = 0.95) +
-  ## Links
   geom_segment(data = link.df,
                aes(x, y, xend = xend, yend = yend),
                linewidth = 2.3, colour = "black") +
-  ## Landmarks
   geom_point(data = target.df, aes(x, y),
              shape = 21, fill = "white",
              colour = "black",stroke = 1.8, size = 7) +
@@ -1717,3 +1773,104 @@ female_PCA_patch <- female_PCA_patch +
   inset_element(scree_p, left = 0.0, bottom = 0,right = 1,top=1) +
   plot_annotation(tag_levels = 'A')
 # ggsave('figures/female_PCA_patch.png', female_PCA_patch, width = 12, height = 10, dpi = 300, bg = "white")
+
+
+#######
+## Phylogenetic Tree congruence with dendrogram
+#######
+
+# Transform tree (ape) to ggtree
+
+phy_ggtree <- ggtree(tree, ladderize = TRUE)
+phy_ggtree@data$label
+phy_ggtree@data$label <- c('Amblema plicata','Obovaria subrotunda','E. (Pilea) obliquata', 
+                           'E. (Plagiola) brevidens',
+                           'E. (Truncillopsis) triquetra','E. (Torulosa) capsaeformis', 
+                           'E. (Torulosa) walkeri',
+                           'E. (Torulosa) rangiana', NA, NA, 92,50,60,98, 100)
+
+
+phy_ggtree + geom_nodelab(aes(label=node), hjust=-.3) +
+  geom_tiplab(aes(label=label),
+              fontface=4, size = 3,offset = 0.005)
+# Swivel nodes for better labeling
+#tree_plot <- flip(tree_plot, 30, 31)
+#rotate(phy_ggtree, 9)
+
+phy_plot <- groupClade(phy_ggtree, c(10, 11, 12, 13, 14), group_name = "group") + 
+  geom_tree(aes(color = group), linewidth = 3.5) +
+  scale_color_manual(values = c("black","black","#E37C78", "#25A18E","#25A18E","#0274BD")) +
+  new_scale_color() +
+  geom_tiplab(aes(label=label,
+                  color=label),
+              fontface=4, size = 5.5,
+              offset = 0.01,
+              align= T,
+              linesize = 0.0) +
+  scale_color_manual(values = c("black","#E37C78","#25A18E","#0274BD","#0274BD",
+                                "#0274BD","#25A18E","black"))+
+  geom_text2(aes(subset = !isTip, label = label),
+             hjust = 1.35,
+             vjust = -0.7,
+             size = 5.5) +
+  theme_tree2() +
+  theme(legend.position = 'off',
+        legend.title = element_text(size = 12),
+        legend.text = element_text(size = 10)) +
+  coord_cartesian(clip = "off") +
+  xlim_tree(0.5)
+
+
+
+# Load ggtree
+tree_plot <- readRDS(file = 'data/raw/clust_dendro_ggtree.Rdata')
+
+dendro <- treeio::as.phylo(tree_plot)
+dendro$tip.label
+
+dendro <- keep.tip(dendro, c("brevidens.F","capsaeformis.F","obliquata.F",
+                   "rangiana.F","walkeri.F","triquetra.F"))
+
+den_ggtree <- ggtree(dendro, ladderize = TRUE)
+den_ggtree@data$label <- c( 
+  'E. (Plagiola) brevidens','E. (Torulosa) capsaeformis', 
+  'E. (Pilea) obliquata','E. (Torulosa) rangiana',
+  'E. (Truncillopsis) triquetra',
+  'E. (Torulosa) walkeri', 1,0.82,0.95,0.84, 1)
+
+
+den_ggtree + geom_nodelab(aes(label=node), hjust=-.3) +
+  geom_tiplab(aes(label=label),
+              fontface=4, size = 3,offset = 0.005)
+# Swivel nodes for better labeling
+#tree_plot <- flip(tree_plot, 30, 31)
+#rotate(phy_ggtree, 9)
+
+dendro_plot<-groupClade(den_ggtree, c(7,8, 10, 9), group_name = "group") + 
+  scale_x_reverse() +
+  geom_tree(aes(color = group), linewidth = 3.5) +
+  scale_color_manual(values = c("#E37C78","black","#0274BD", "#25A18E")) +
+  new_scale_color() +
+  geom_tiplab(aes(label=label,
+                  color=label),
+              fontface=4, size = 5.5,
+              offset = -0.23,
+              align= T,
+              linesize = 0.0) +
+  scale_color_manual(values = c("#E37C78","#25A18E","#0274BD","#0274BD","#0274BD",
+                                "#25A18E","black","black"))+
+  geom_text2(aes(subset = !isTip, label = label),
+             hjust = -0.5,
+             vjust = -0.7,
+             size = 5.5) +
+  theme_tree2() +
+  theme(legend.position = 'off',
+        legend.title = element_text(size = 12),
+        legend.text = element_text(size = 10)) +
+  coord_cartesian(clip = "off") +
+  xlim_tree(0.5)
+
+trees_plot <- phy_plot | dendro_plot
+
+# ggsave(filename = "figures/phylo_dendro.png", plot =trees_plot, 
+#        width = 14, height = 10, dpi = 300)
