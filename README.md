@@ -1,6 +1,9 @@
 # Epioblasma-dimorph
 Files and code necessary to reproduce analysis from Haugh et al.
 
+# Phylo
+-- Input and output files from phylogenetic analysis in IQ-TREE
+
 # R
 Epio_2026.R <br />
 -- Code for statistical analyses of morphometric data and data visualization <br />
